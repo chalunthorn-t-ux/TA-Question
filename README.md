@@ -121,7 +121,7 @@ Vercel → **Storage** → **Blob** → Create → Connect to project (ได้
 | `ANTHROPIC_API_KEY` | ✅ | ไม่มีก็ตอบคำถามไม่ได้ |
 | `SESSION_SECRET` | ✅ | **ตั้งเองเสมอ** ไม่งั้นคีย์เปลี่ยนทุก cold start = ล็อกอินไม่ผ่านสักครั้ง |
 | `SESSION_HTTPS_ONLY` | ✅ | ตั้ง `1` |
-| `DATABASE_URL` | ✅ | Supabase → Connect → Transaction pooler |
+| `DATABASE_URL` | ✅ | Supabase → Connect → Transaction pooler — ถ้าโปรเจกต์ผูก Neon ไว้แล้ว ให้ใส่ในชื่อ `SUPABASE_DB_URL` แทน (ถูกใช้ก่อนเสมอ) |
 | `BLOB_READ_WRITE_TOKEN` | ✅ | Blob ฉีดให้ตอน Connect |
 | `INDEX_BLOB_PREFIX` | แนะนำ | ค่าสุ่มยาว ๆ เช่น `idx-9f3a1c7b8e` — ดูหัวข้อความปลอดภัยข้างล่าง |
 

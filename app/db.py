@@ -26,7 +26,8 @@ from . import config  # noqa: F401
 log = logging.getLogger(__name__)
 
 # integration ของ Vercel (Supabase/Neon) ฉีดตัวแปรมาหลายชื่อ รับไว้ทุกแบบเพื่อไม่ต้องตั้งซ้ำ
-_URL_KEYS = ("DATABASE_URL", "SUPABASE_DB_URL", "POSTGRES_URL", "NEON_DATABASE_URL")
+# SUPABASE_DB_URL มาก่อน: โปรเจกต์ที่ผูก Neon ไว้จะมี DATABASE_URL ที่แก้ทับไม่ได้
+_URL_KEYS = ("SUPABASE_DB_URL", "DATABASE_URL", "POSTGRES_URL", "NEON_DATABASE_URL")
 
 _TIMEOUT = 15      # วินาที ทั้งตอนต่อและตอนรอผลแต่ละครั้ง
 
