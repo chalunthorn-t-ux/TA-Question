@@ -29,7 +29,7 @@
   /** แสดงการ์ดแหล่งอ้างอิงใต้คำตอบหรือไม่ — เซิร์ฟเวอร์ส่งค่ามาทาง data attribute */
   const SHOW_SOURCES = document.body.dataset.showSources === "1";
 
-  /** ประวัติบทสนทนา ส่งไปให้ Gemini เพื่อให้ถามต่อเนื่องได้ */
+  /** ประวัติบทสนทนา ส่งไปให้ Claude เพื่อให้ถามต่อเนื่องได้ */
   let history = [];
   let busy = false;
 
@@ -308,9 +308,6 @@
         toast(data.message, "ok", 5500);
         if (data.failed?.length) {
           toast(`อ่านไม่ได้ ${data.failed.length} ไฟล์: ${data.failed.map((f) => f.name).join(", ")}`, "warn", 7000);
-        }
-        if (data.backend === "hashing-fallback") {
-          toast("ใช้ embedding สำรอง (hashing) — ตรวจ GEMINI_API_KEY เพื่อคุณภาพที่ดีกว่า", "warn", 7000);
         }
         await loadStatus();
       } else {

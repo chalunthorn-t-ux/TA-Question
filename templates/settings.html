@@ -31,7 +31,7 @@
   {% if not db_ready %}
   <div class="admin__flash admin__flash--error">
     ⚠️ ยังไม่ได้ตั้ง <code>DATABASE_URL</code> จึงบันทึกค่าจากหน้านี้ไม่ได้<br />
-    ต้องผูกฐานข้อมูล Postgres เข้ากับโปรเจกต์ก่อน
+    ต้องผูกฐานข้อมูล Supabase เข้ากับโปรเจกต์ก่อน
   </div>
   {% endif %}
 
@@ -45,7 +45,7 @@
         <tbody>
           <tr>
             <td>บัญชีผู้ใช้</td>
-            <td>{{ '✅ พร้อม' if user_storage == 'postgres' else '⚠️ ไฟล์ JSON' }}</td>
+            <td>{{ '✅ พร้อม' if user_storage != 'json' else '⚠️ ไฟล์ JSON' }}</td>
             <td class="muted">{{ user_storage }}</td>
           </tr>
           <tr>
@@ -59,7 +59,7 @@
             <td class="muted">{{ session_secret_from }}</td>
           </tr>
           <tr>
-            <td>Gemini API key</td>
+            <td>Claude API key</td>
             <td>{{ '✅ พร้อม' if has_api_key else '❌ ยังไม่มี — ตอบคำถามไม่ได้' }}</td>
             <td class="muted">{{ api_key_from }}</td>
           </tr>
@@ -74,9 +74,9 @@
   </section>
 
   <section class="card">
-    <h2 class="card__title">Gemini API key</h2>
+    <h2 class="card__title">Claude API key</h2>
     <p class="muted">
-      ขอคีย์ได้ที่ <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>
+      ขอคีย์ได้ที่ <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a>
       — ใส่แล้วกดบันทึก ระบบจะตอบคำถามได้ทันทีโดยไม่ต้อง deploy ใหม่
       {% if api_key_from == 'environment' %}
       <br />⚠️ ตอนนี้มีคีย์จาก environment variable อยู่แล้ว ซึ่งจะถูกใช้ก่อนค่าที่บันทึกที่นี่เสมอ
@@ -86,7 +86,7 @@
       <label>
         คีย์ใหม่
         <input type="password" name="api_key" required minlength="20" maxlength="200"
-               autocomplete="off" placeholder="AIza..." {{ 'disabled' if not db_ready }} />
+               autocomplete="off" placeholder="sk-ant-..." {{ 'disabled' if not db_ready }} />
       </label>
       <button type="submit" class="btn" {{ 'disabled' if not db_ready }}>บันทึกคีย์</button>
     </form>

@@ -76,7 +76,7 @@ $readme = @"
   แล้วเอา URL ที่มันพิมพ์ออกมาให้คนอื่นเปิด (ต้องอยู่วง LAN เดียวกัน)
 
 ถ้าตอบคำถามไม่ได้ ให้ตรวจ 3 อย่างนี้
-  1. ไฟล์ .env มี GEMINI_API_KEY อยู่ไหม
+  1. ไฟล์ .env มี ANTHROPIC_API_KEY อยู่ไหม
   2. โฟลเดอร์ storage/ มีไฟล์ vectors.npy กับ index.json ไหม
      ถ้าไม่มี -> กดปุ่ม "สร้าง Index" บนหน้าเว็บ
   3. เน็ตที่ออฟฟิศเข้า generativelanguage.googleapis.com ได้ไหม

@@ -6,6 +6,7 @@ import io
 import logging
 import tempfile
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from .. import config, docstore, objectstore
 from . import embedder, llm, redact
 from .chunker import chunk_sections
 from .loaders import RawSection, iter_documents, load_file
-from .store import VectorStore
+from .store import SearchHit, VectorStore
 
 log = logging.getLogger(__name__)
 
@@ -296,6 +297,26 @@ def ingest(data_dir: Path | None = None, *, replace: bool = False) -> dict:
     }
 
 
+# คำถามแบบ "หลักสูตรนี้เรียนอะไรบ้าง" ต้องเห็นทั้งหลักสูตร ไม่ใช่แค่ชิ้นที่ค้นเจอ
+# แต่ขยายทุกเรื่องที่เจอจะยาวและแพงเกินไป จึงขยายเฉพาะอันดับต้น ๆ
+_EXPAND_GROUPS = 2
+
+
+def _expand_groups(hits: list[SearchHit]) -> list[SearchHit]:
+    """แทนชิ้นของหลักสูตรอันดับต้น ๆ ด้วยเนื้อหาเต็มของหลักสูตรนั้น (ยุบชิ้นซ้ำเหลืออันเดียว)"""
+    out: list[SearchHit] = []
+    expanded: list[str] = []
+    for hit in hits:
+        group = hit.chunk.get("group")
+        if group in expanded:
+            continue
+        if group and len(expanded) < _EXPAND_GROUPS:
+            expanded.append(group)
+            hit = replace(hit, chunk={**hit.chunk, "text": _store.group_text(group)})
+        out.append(hit)
+    return out
+
+
 # --------------------------------------------------------------------------- #
 def ask(question: str, history: list[dict] | None = None, top_k: int | None = None) -> dict:
     # จับเวลาตั้งแต่ต้น เพื่อไม่ให้ใช้เกินเพดานของ serverless แล้วถูกตัดทิ้ง (504)
@@ -323,7 +344,7 @@ def ask(question: str, history: list[dict] | None = None, top_k: int | None = No
 
     query_vec = embedder.embed_query(question, _store.backend)
     hits = _store.search(question, query_vec, top_k or config.TOP_K)
-    relevant = [h for h in hits if h.score >= config.MIN_SCORE] or hits[:1]
+    relevant = _expand_groups([h for h in hits if h.score >= config.MIN_SCORE] or hits[:1])
 
     sources = [
         {
@@ -339,10 +360,12 @@ def ask(question: str, history: list[dict] | None = None, top_k: int | None = No
     ]
 
     try:
-        answer = llm.generate_answer(question, relevant, history, deadline)
+        answer = llm.generate_answer(
+            question, relevant, history, deadline, catalog=_store.catalog()
+        )
         status = "ok"
     except llm.LLMError as exc:
-        # สรุปคำตอบไม่ได้ (โควตาหมด / Gemini ล่ม / ยังไม่มี key)
+        # สรุปคำตอบไม่ได้ (โควตาหมด / Claude ล่ม / ยังไม่มี key)
         # แสดงเฉพาะข้อความภาษาคน — รายละเอียดทางเทคนิคไปอยู่ใน log
         log.warning("สร้างคำตอบไม่ได้: %s", exc.detail)
         answer = exc.friendly

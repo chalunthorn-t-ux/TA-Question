@@ -23,7 +23,7 @@ if (-not (Test-Path $python)) {
 
 if (-not (Test-Path (Join-Path $PSScriptRoot ".env"))) {
     Copy-Item (Join-Path $PSScriptRoot ".env.example") (Join-Path $PSScriptRoot ".env")
-    Write-Host "==> สร้างไฟล์ .env แล้ว — ใส่ GEMINI_API_KEY ก่อนใช้งานจริง" -ForegroundColor Yellow
+    Write-Host "==> สร้างไฟล์ .env แล้ว — ใส่ ANTHROPIC_API_KEY และ DATABASE_URL ก่อนใช้งานจริง" -ForegroundColor Yellow
 }
 
 if ($Share) {

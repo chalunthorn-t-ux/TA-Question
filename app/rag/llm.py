@@ -1,26 +1,23 @@
-"""เรียก Gemini generateContent เพื่อสรุปคำตอบจาก context ที่ค้นมาได้"""
+"""เรียก Claude เพื่อสรุปคำตอบจาก context ที่ค้นมาได้"""
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 
-import httpx
+import anthropic
 
 from .. import config
+from . import claude
 
 log = logging.getLogger(__name__)
 
-_TIMEOUT = httpx.Timeout(90.0, connect=15.0)
-
-# Gemini ตอบ 503 เวลาคนใช้เยอะ และ 429 เวลาชน rate limit — ทั้งสองแบบรอแล้วลองใหม่ได้
-_RETRY_STATUS = {429, 500, 502, 503, 504}
 _MAX_ATTEMPTS = 4
+_MAX_CALL_SECONDS = 90.0
 _BACKOFF_BASE = 1.5
-_MAX_RETRY_WAIT = 30.0   # ถ้า Gemini บอกให้รอนานกว่านี้ ไม่คุ้มให้ผู้ใช้นั่งรอ
+_MAX_RETRY_WAIT = 30.0   # ถ้า Claude บอกให้รอนานกว่านี้ ไม่คุ้มให้ผู้ใช้นั่งรอ
 
-# เวลาน้อยกว่านี้ไม่พอให้ Gemini ตอบจบ (วัดจริงได้ ~9-13 วินาที) ยิงไปก็เสียเปล่า
+# เวลาน้อยกว่านี้ไม่พอให้โมเดลตอบจบ ยิงไปก็เสียเปล่า
 _MIN_CALL_SECONDS = 8.0
 
 SYSTEM_PROMPT = """คุณคือ "น้องปังปัง" ผู้ช่วยตอบคำถามสำหรับทีม TA (Training Assistant)
@@ -31,10 +28,14 @@ SYSTEM_PROMPT = """คุณคือ "น้องปังปัง" ผู้
 - งานหลักของ TA เช่น ให้ผู้เข้าอบรมทำแบบประเมิน (Evaluation) เปิดคลิปแนะนำสถาบัน
   ถ่ายภาพบรรยากาศในคลาส ประเมิน Attendance ร่วมกับวิทยากร และสรุปวุฒิบัตร
 - บุคคลที่ TA ต้องประสานงานด้วยคือ วิทยากร ผู้ประสานงาน และพี่ทีน (กรณีเฉพาะ)
+- คนถามอาจถามเรื่องหลักสูตรที่สถาบันเปิดสอนด้วย เช่น เนื้อหา ราคา พื้นฐานที่ต้องมี
+  หรือขอให้ช่วยแนะนำว่าควรเรียนหลักสูตรไหน
 - คำที่พบบ่อย: วุฒิบัตร/Certificate, Workshop, Attendance, สิทธิ์เรียนซ้ำ, Customer Report
 
 กติกาการตอบ:
-1. ตอบจาก <context> ที่ให้มาเท่านั้น ห้ามเดาหรือแต่งข้อมูลขึ้นเอง
+1. ตอบจาก <context> และ <catalog> ที่ให้มาเท่านั้น ห้ามเดาหรือแต่งข้อมูลขึ้นเอง
+   <catalog> คือรายชื่อหลักสูตรทั้งหมดพร้อมราคา ใช้ตอบคำถามภาพรวม เช่น มีกี่หลักสูตร
+   มีอะไรบ้าง หรือเปรียบเทียบราคา ส่วน <context> คือรายละเอียดของเรื่องที่ค้นเจอ
 2. ถ้า context ไม่มีคำตอบ ห้ามเดา ให้ตอบว่า "เรื่องนี้รบกวนสอบถามเจ้าหน้าที่โดยตรงนะคะ"
    แล้วระบุว่าควรถามใคร (วิทยากร ผู้ประสานงาน หรือพี่ทีน ตามความเหมาะสมของเรื่อง)
    ห้ามใช้คำว่า "ไม่พบข้อมูล" "ไม่มีข้อมูล" หรือ "เอกสารไม่ได้ระบุ" เพราะฟังดูเป็นทางตัน
@@ -46,7 +47,10 @@ SYSTEM_PROMPT = """คุณคือ "น้องปังปัง" ผู้
 6. ถ้าคำถามเกี่ยวกับข้อมูลส่วนบุคคลของผู้เข้าอบรม (ชื่อ ผลการประเมิน เหตุผลที่ไม่ผ่าน)
    ให้ตอบเป็นหลักเกณฑ์และวิธีปฏิบัติ ไม่ต้องระบุชื่อบุคคลออกมา
    ถ้าใน context มี [ผู้เข้าอบรม] แทนชื่อ ห้ามพยายามเดาว่าเป็นใคร
-7. ความยาวไม่เกิน 250 คำ เว้นแต่คำถามต้องการรายละเอียดขั้นตอนจริง ๆ"""
+7. เรื่องหลักสูตร: เรียกชื่อหลักสูตรให้ตรงตามเอกสาร และหลักสูตรที่ราคาเป็น "ขอใบเสนอราคา"
+   ให้บอกว่าต้องติดต่อสถาบันเพื่อขอใบเสนอราคา ห้ามประมาณราคาให้
+   ข้อมูลที่ไม่มีในเอกสาร เช่น วันเปิดอบรม จำนวนวัน ส่วนลด หรือ VAT ให้แนะนำให้สอบถามเจ้าหน้าที่
+8. ความยาวไม่เกิน 250 คำ เว้นแต่คำถามต้องการรายละเอียดขั้นตอนจริง ๆ"""
 
 # ต่อท้าย prompt เมื่อไม่แสดงการ์ดแหล่งอ้างอิง — เลข [1] [2] จะกลายเป็นตัวเลขลอย
 # ที่ผู้ใช้กดดูอะไรไม่ได้ ทำให้คำตอบดูรกและน่าสับสน
@@ -81,121 +85,84 @@ class LLMError(RuntimeError):
         self.friendly = friendly or "ระบบตอบคำถามขัดข้องชั่วคราว รบกวนลองใหม่อีกครั้งนะคะ"
 
 
-def _friendly_message(status: int, body: str) -> str:
-    """แปลง error ของ Gemini เป็นข้อความที่ TA อ่านเข้าใจ"""
-    if status == 429:
-        return (
-            "ตอนนี้ระบบใช้โควตาการตอบคำถามครบตามที่กำหนดแล้วค่ะ "
-            "รบกวนลองใหม่อีกครั้งในภายหลัง หรือสอบถามเจ้าหน้าที่โดยตรงได้เลยนะคะ"
-        )
-    if status in (500, 502, 503, 504):
-        return (
-            "ระบบตอบคำถามมีผู้ใช้งานหนาแน่นอยู่ค่ะ รบกวนลองถามใหม่อีกครั้งในอีกสักครู่ "
-            "หรือถ้าเร่งด่วนสอบถามเจ้าหน้าที่โดยตรงได้เลยนะคะ"
-        )
-    if status in (401, 403):
-        return "การเชื่อมต่อระบบ AI มีปัญหาด้านสิทธิ์การใช้งาน รบกวนแจ้งผู้ดูแลระบบนะคะ"
-    if status == 404:
-        return "ตั้งค่าโมเดล AI ไม่ถูกต้อง รบกวนแจ้งผู้ดูแลระบบนะคะ"
-    return "ระบบตอบคำถามขัดข้องชั่วคราว รบกวนลองใหม่อีกครั้ง หรือสอบถามเจ้าหน้าที่ได้เลยนะคะ"
-
-
-def _retry_after(body: str) -> float | None:
-    """Gemini ส่ง RetryInfo.retryDelay มาบอกว่าควรรอกี่วินาที — เชื่อค่านั้นดีกว่าเดาเอง"""
-    try:
-        details = json.loads(body).get("error", {}).get("details", [])
-    except (json.JSONDecodeError, AttributeError):
-        return None
-
-    for item in details:
-        if not isinstance(item, dict):
-            continue
-        delay = item.get("retryDelay")
-        if isinstance(delay, str) and delay.endswith("s"):
-            try:
-                return float(delay[:-1])
-            except ValueError:
-                continue
-    return None
-
-
 _TIMEOUT_FRIENDLY = (
     "ระบบใช้เวลาประมวลผลนานเกินกำหนดค่ะ รบกวนถามใหม่อีกครั้ง "
     "หรือถามให้สั้นลง — ถ้าเร่งด่วนสอบถามเจ้าหน้าที่โดยตรงได้เลยนะคะ"
 )
+_BUSY_FRIENDLY = (
+    "ระบบตอบคำถามมีผู้ใช้งานหนาแน่นอยู่ค่ะ รบกวนลองถามใหม่อีกครั้งในอีกสักครู่ "
+    "หรือถ้าเร่งด่วนสอบถามเจ้าหน้าที่โดยตรงได้เลยนะคะ"
+)
 
 
-def _post_with_retry(url: str, payload: dict, deadline: float | None = None) -> dict:
-    """ยิง request พร้อม retry — แต่ไม่ยิงเกินเวลาที่เหลือ (deadline)
+def _translate(exc: anthropic.APIError) -> tuple[LLMError, bool]:
+    """แปลง error ของ Claude เป็นข้อความที่ TA อ่านเข้าใจ คืน (error, ลองใหม่แล้วมีหวังไหม)"""
+    detail = f"เรียก Claude ไม่สำเร็จ: {exc}"
+    if isinstance(exc, anthropic.APITimeoutError):
+        return LLMError(detail, _TIMEOUT_FRIENDLY), True
+    if isinstance(exc, anthropic.APIConnectionError):
+        return LLMError(detail, "เชื่อมต่อระบบ AI ไม่ได้ รบกวนตรวจอินเทอร์เน็ตแล้วลองใหม่นะคะ"), True
+    if isinstance(exc, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+        return LLMError(
+            detail, "การเชื่อมต่อระบบ AI มีปัญหาด้านสิทธิ์การใช้งาน รบกวนแจ้งผู้ดูแลระบบนะคะ"
+        ), False
+    if isinstance(exc, anthropic.NotFoundError):
+        return LLMError(detail, "ตั้งค่าโมเดล AI ไม่ถูกต้อง รบกวนแจ้งผู้ดูแลระบบนะคะ"), False
+    if isinstance(exc, anthropic.RateLimitError):
+        return LLMError(detail, _BUSY_FRIENDLY), True
+    if isinstance(exc, anthropic.APIStatusError) and exc.status_code >= 500:
+        return LLMError(detail, _BUSY_FRIENDLY), True
+    return LLMError(detail), False
+
+
+def _retry_after(exc: anthropic.APIError) -> float | None:
+    """Claude บอกผ่าน header ว่าควรรอกี่วินาที — เชื่อค่านั้นดีกว่าเดาเอง"""
+    if not isinstance(exc, anthropic.APIStatusError):
+        return None
+    try:
+        return float(exc.response.headers.get("retry-after", ""))
+    except ValueError:
+        return None
+
+
+def _call_with_deadline(deadline: float | None, **params):
+    """เรียก Claude พร้อม retry — แต่ไม่ยิงเกินเวลาที่เหลือ (deadline)
 
     บน serverless ถ้าใช้เวลาเกินเพดาน ฟังก์ชันถูกตัดทิ้งกลางทาง ผู้ใช้ได้ 504 เปล่า ๆ
-    การยอมแพ้ก่อนแล้วคืนข้อความจากเอกสารให้อ่าน มีประโยชน์กว่ามาก
+    retry ในตัว SDK ไม่รู้จัก deadline รวม จึงปิดไว้แล้วคุมเองที่นี่
     """
-    headers = {
-        "x-goog-api-key": config.gemini_api_key(),
-        "Content-Type": "application/json",
-    }
-    last_detail = "เรียก Gemini ไม่สำเร็จ"
-    last_friendly: str | None = None
-
     def remaining() -> float:
         return float("inf") if deadline is None else deadline - time.monotonic()
 
-    with httpx.Client(timeout=_TIMEOUT) as client:
-        for attempt in range(1, _MAX_ATTEMPTS + 1):
-            left = remaining()
-            if left <= _MIN_CALL_SECONDS:
-                log.warning("เวลาเหลือ %.1f วินาที ไม่พอเรียก Gemini — ยอมแพ้", left)
-                raise LLMError(
-                    f"หมดงบเวลาก่อนเรียก Gemini (เหลือ {left:.1f} วินาที)",
-                    _TIMEOUT_FRIENDLY,
-                )
+    api = claude.client()
+    attempt = 0
+    while True:
+        attempt += 1
+        left = remaining()
+        if left <= _MIN_CALL_SECONDS:
+            raise LLMError(f"หมดงบเวลาก่อนเรียก Claude (เหลือ {left:.1f} วินาที)", _TIMEOUT_FRIENDLY)
 
-            try:
-                # ไม่ให้ request เดียวกินเวลาเกินที่เหลือ
-                resp = client.post(
-                    url, headers=headers, json=payload,
-                    timeout=httpx.Timeout(min(left, _TIMEOUT.read or 90.0), connect=10.0),
-                )
-            except httpx.RequestError as exc:
-                last_detail = f"เชื่อมต่อ Gemini ไม่ได้: {exc}"
-                last_friendly = (
-                    "เชื่อมต่อระบบ AI ไม่ได้ รบกวนตรวจอินเทอร์เน็ตแล้วลองใหม่นะคะ"
-                )
-                if attempt == _MAX_ATTEMPTS:
-                    break
-                wait = _BACKOFF_BASE ** attempt
-            else:
-                if resp.status_code < 400:
-                    return resp.json()
-
-                last_detail = f"Gemini ตอบกลับ {resp.status_code}: {resp.text[:300]}"
-                last_friendly = _friendly_message(resp.status_code, resp.text)
-
-                # 4xx อื่น ๆ (key ผิด, โมเดลไม่มี) ลองใหม่ก็ไม่ช่วย
-                if resp.status_code not in _RETRY_STATUS or attempt == _MAX_ATTEMPTS:
-                    break
-
-                # Gemini บอกเองว่าควรรอกี่วินาที — เชื่อค่านั้น แต่ไม่รอนานเกินไป
-                suggested = _retry_after(resp.text)
-                wait = min(suggested, _MAX_RETRY_WAIT) if suggested is not None \
-                    else _BACKOFF_BASE ** attempt
+        try:
+            return claude.create(api.with_options(timeout=min(left, _MAX_CALL_SECONDS)), **params)
+        except anthropic.APIError as exc:
+            error, retryable = _translate(exc)
+            suggested = _retry_after(exc)
+            wait = suggested if suggested is not None else _BACKOFF_BASE ** attempt
 
             # รอแล้วจะไม่เหลือเวลายิงใหม่ ก็ไม่ต้องรอ
-            if wait + _MIN_CALL_SECONDS > remaining():
-                log.warning(
-                    "เวลาเหลือ %.1f วินาที ไม่พอรอ %.1f วินาทีแล้วลองใหม่ — ยอมแพ้",
-                    remaining(), wait,
-                )
-                break
+            if (
+                not retryable
+                or attempt >= _MAX_ATTEMPTS
+                or wait > _MAX_RETRY_WAIT
+                or wait + _MIN_CALL_SECONDS > remaining()
+            ):
+                raise error from exc
 
             log.warning(
-                "Gemini ล้มเหลว (ครั้งที่ %d/%d) — รอ %.1f วินาทีแล้วลองใหม่: %s",
-                attempt, _MAX_ATTEMPTS, wait, last_detail[:120],
+                "Claude ล้มเหลว (ครั้งที่ %d/%d) — รอ %.1f วินาทีแล้วลองใหม่: %s",
+                attempt, _MAX_ATTEMPTS, wait, error.detail[:120],
             )
             time.sleep(wait)
-
-    raise LLMError(last_detail, last_friendly)
 
 
 def build_context(hits: list) -> str:
@@ -215,62 +182,53 @@ def generate_answer(
     hits: list,
     history: list[dict] | None = None,
     deadline: float | None = None,
+    catalog: str = "",
 ) -> str:
     if not config.has_api_key():
         raise LLMError(
-            "ยังไม่ได้ตั้งค่า GEMINI_API_KEY — ระบบทำงานในโหมดค้นหาเท่านั้น",
+            "ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY — ระบบทำงานในโหมดค้นหาเท่านั้น",
             friendly=(
                 "ระบบยังไม่ได้เชื่อมต่อ AI สำหรับสรุปคำตอบ (รบกวนแจ้งผู้ดูแลระบบ) "
-                "รบกวนอ่านจากเอกสารด้านล่าง หรือสอบถามเจ้าหน้าที่โดยตรงนะคะ"
+                "ระหว่างนี้สอบถามเจ้าหน้าที่โดยตรงได้เลยนะคะ"
             ),
         )
 
     context = build_context(hits) or "(ไม่พบเอกสารที่เกี่ยวข้อง)"
 
-    contents: list[dict] = []
-    for turn in (history or [])[-6:]:          # เก็บบริบทย้อนหลังพอให้ถามต่อเนื่องได้
-        role = "user" if turn.get("role") == "user" else "model"
-        text = str(turn.get("content", "")).strip()
-        if text:
-            contents.append({"role": role, "parts": [{"text": text[:2000]}]})
+    # ส่วนที่เหมือนกันทุกคำถามอยู่ใน system ทั้งหมด จะได้ cache ได้ (คำถามถัดไปถูกลงมาก)
+    system: list[dict] = [{"type": "text", "text": _system_prompt()}]
+    if catalog:
+        system.append({"type": "text", "text": f"<catalog>\n{catalog}\n</catalog>"})
+    system[-1]["cache_control"] = {"type": "ephemeral"}
 
-    contents.append(
+    messages: list[dict] = []
+    for turn in (history or [])[-6:]:          # เก็บบริบทย้อนหลังพอให้ถามต่อเนื่องได้
+        role = "user" if turn.get("role") == "user" else "assistant"
+        text = str(turn.get("content", "")).strip()
+        if text and (messages or role == "user"):      # ข้อความแรกต้องเป็นของผู้ใช้
+            messages.append({"role": role, "content": text[:2000]})
+
+    messages.append(
         {
             "role": "user",
-            "parts": [
-                {
-                    "text": (
-                        f"<context>\n{context}\n</context>\n\n"
-                        f"คำถาม: {question}"
-                    )
-                }
-            ],
+            "content": f"<context>\n{context}\n</context>\n\nคำถาม: {question}",
         }
     )
 
-    url = f"{config.GEMINI_BASE_URL}/models/{config.GEMINI_CHAT_MODEL}:generateContent"
-    generation: dict = {
-        "temperature": 0.2,
-        "topP": 0.9,
-        # maxOutputTokens นับรวม thinking tokens ด้วย ตั้งต่ำเกินคำตอบจะถูกตัดกลางประโยค
-        "maxOutputTokens": 2048,
-    }
-    if config.GEMINI_THINKING_BUDGET >= 0:
-        generation["thinkingConfig"] = {"thinkingBudget": config.GEMINI_THINKING_BUDGET}
+    response = _call_with_deadline(
+        deadline,
+        # นับรวมส่วนที่โมเดลคิดด้วย ตั้งต่ำเกินคำตอบจะถูกตัดกลางประโยค
+        max_tokens=8000,
+        system=system,
+        messages=messages,
+    )
+    if response.stop_reason == "refusal":
+        raise LLMError(
+            f"Claude ปฏิเสธคำถามนี้ ({response.stop_details})",
+            "เรื่องนี้น้องปังปังตอบให้ไม่ได้ค่ะ รบกวนสอบถามเจ้าหน้าที่โดยตรงนะคะ",
+        )
 
-    payload = {
-        "systemInstruction": {"parts": [{"text": _system_prompt()}]},
-        "contents": contents,
-        "generationConfig": generation,
-    }
-
-    data = _post_with_retry(url, payload, deadline)
-    candidates = data.get("candidates") or []
-    if not candidates:
-        raise LLMError("Gemini ไม่ส่งคำตอบกลับมา (อาจถูกกรองด้วย safety filter)")
-
-    parts = candidates[0].get("content", {}).get("parts", []) or []
-    answer = "".join(p.get("text", "") for p in parts).strip()
+    answer = claude.text_of(response)
     if not answer:
-        raise LLMError("Gemini ส่งคำตอบว่างเปล่ากลับมา")
+        raise LLMError(f"Claude ส่งคำตอบว่างเปล่ากลับมา (stop_reason={response.stop_reason})")
     return answer

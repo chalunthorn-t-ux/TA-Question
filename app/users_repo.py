@@ -31,7 +31,7 @@ class RepoError(Exception):
 
 
 def backend() -> str:
-    return "postgres" if db.enabled() else "json"
+    return db.provider() or "json"
 
 
 def last_error() -> str:

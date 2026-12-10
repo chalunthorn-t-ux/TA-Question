@@ -21,6 +21,8 @@ class Chunk:
     source: str
     locator: str
     chunk_index: int
+    kind: str = ""        # "catalog" = สารบัญ ส่งให้โมเดลทุกครั้ง ไม่ต้องค้น
+    group: str = ""       # chunk ที่มาจากเรื่องเดียวกัน (เช่นหลักสูตรเดียวกัน) มีค่านี้ตรงกัน
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -77,9 +79,17 @@ def chunk_sections(
         if not text:
             continue
 
-        pieces = _add_overlap(
-            _split_recursive(text, chunk_size, _BREAKS), chunk_overlap
-        )
+        prefix = section.meta.get("prefix", "")
+        if section.meta.get("kind") == "catalog":
+            pieces = [text]                    # สารบัญต้องอยู่ครบในก้อนเดียว
+        elif prefix:
+            # ทุกชิ้นมี prefix บอกบริบทอยู่แล้ว ไม่ต้องซ้อนท้ายชิ้นก่อนหน้า
+            room = max(chunk_size - len(prefix), 200)
+            pieces = [f"{prefix}\n{p}" for p in _split_recursive(text, room, _BREAKS)]
+        else:
+            pieces = _add_overlap(
+                _split_recursive(text, chunk_size, _BREAKS), chunk_overlap
+            )
         for piece in pieces:
             idx = counter.get(section.source, 0)
             counter[section.source] = idx + 1
@@ -90,6 +100,8 @@ def chunk_sections(
                     source=section.source,
                     locator=section.locator,
                     chunk_index=idx,
+                    kind=section.meta.get("kind", ""),
+                    group=section.meta.get("group", ""),
                 )
             )
     return chunks

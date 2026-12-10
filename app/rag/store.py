@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,11 @@ _META_FILE = "index.json"
 
 _K1 = 1.5
 _B = 0.75
+
+# คำอังกฤษ/ตัวเลขในประโยคไทย (DAX, n8n, C#) มักเป็นคำเฉพาะที่ผู้ใช้ตั้งใจหา
+# แต่สั้นจนได้ n-gram แค่ไม่กี่ตัว ถ้าไม่ถ่วงน้ำหนักจะแพ้คำไทยทั่วไปอย่าง "อยากเรียน"
+_LATIN = re.compile(r"[a-z0-9]")
+_LATIN_WEIGHT = 5.0
 
 
 @dataclass
@@ -59,6 +65,15 @@ class VectorStore:
     def sources(self) -> list[dict]:
         counts = Counter(c["source"] for c in self.chunks)
         return [{"name": name, "chunks": n} for name, n in sorted(counts.items())]
+
+    def catalog(self) -> str:
+        """สารบัญทั้งหมดในคลัง — แนบให้โมเดลทุกคำถาม"""
+        return "\n\n".join(c["text"] for c in self.chunks if c.get("kind") == "catalog")
+
+    def group_text(self, group: str) -> str:
+        """ประกอบ chunk ในกลุ่มเดียวกันกลับเป็นเรื่องเต็ม (ตัดบรรทัด prefix ที่ซ้ำออก)"""
+        texts = [c["text"] for c in self.chunks if c.get("group") == group]
+        return "\n".join([texts[0]] + [t.split("\n", 1)[-1] for t in texts[1:]]) if texts else ""
 
     # ------------------------------------------------------------------ #
     def build(
@@ -151,7 +166,8 @@ class VectorStore:
         self._df = Counter()
         lengths: list[int] = []
         for chunk in self.chunks:
-            grams = _ngrams(chunk["text"])
+            # สารบัญมีชื่อทุกหลักสูตร จะชนะทุกคำค้นถ้าปล่อยให้แข่งด้วย
+            grams = [] if chunk.get("kind") == "catalog" else _ngrams(chunk["text"])
             tf = Counter(grams)
             self._tf.append(tf)
             lengths.append(len(grams))
@@ -210,6 +226,8 @@ class VectorStore:
             if df == 0:
                 continue
             idf = math.log(1 + (n_docs - df + 0.5) / (df + 0.5))
+            if _LATIN.search(gram):
+                idf *= _LATIN_WEIGHT
             for i, tf_map in enumerate(self._tf):
                 tf = tf_map.get(gram, 0)
                 if tf == 0:
@@ -237,7 +255,8 @@ class VectorStore:
         keyword = self._bm25(query)
         combined = alpha * semantic + (1 - alpha) * keyword
 
-        order = np.argsort(-combined)[: max(top_k, 1)]
+        searchable = [i for i in np.argsort(-combined) if self.chunks[i].get("kind") != "catalog"]
+        order = searchable[: max(top_k, 1)]
         return [
             SearchHit(
                 chunk=self.chunks[i],

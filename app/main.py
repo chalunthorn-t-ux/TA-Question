@@ -57,11 +57,11 @@ async def lifespan(app: FastAPI):
     if config.READ_ONLY_FS and not db.enabled():
         log.critical(
             "เซิร์ฟเวอร์เขียนไฟล์ไม่ได้ และยังไม่ได้ตั้ง DATABASE_URL "
-            "-> สมัครสมาชิก/แก้บัญชีจะทำไม่ได้เลย ให้ผูก Postgres (เช่น Neon) ที่ผู้ให้บริการก่อน"
+            "-> สมัครสมาชิก/แก้บัญชีจะทำไม่ได้เลย ให้ผูก Postgres (เช่น Supabase) ที่ผู้ให้บริการก่อน"
         )
 
     if not config.has_api_key():
-        log.warning("ยังไม่ได้ตั้ง GEMINI_API_KEY — ระบบจะทำงานในโหมดค้นหาเท่านั้น")
+        log.warning("ยังไม่ได้ตั้ง ANTHROPIC_API_KEY — ระบบจะทำงานในโหมดค้นหาเท่านั้น")
 
     if not auth.has_any_user():
         log.warning("ยังไม่มีบัญชีผู้ใช้ — คนแรกที่สมัครที่ /register จะได้สิทธิ์ admin")
@@ -141,7 +141,7 @@ def require_admin(request: Request) -> auth.User:
 # --------------------------------------------------------------------------- #
 # จำกัดจำนวนคำถามต่อ IP
 #
-# หน้าถาม-ตอบเปิดให้ทุกคนที่มีลิงก์ ทุกคำถามใช้โควตา Gemini ของเจ้าของระบบ
+# หน้าถาม-ตอบเปิดให้ทุกคนที่มีลิงก์ ทุกคำถามเสียค่า Claude API ของเจ้าของระบบ
 # ถ้าไม่จำกัด ลิงก์หลุดในกลุ่มแชทครั้งเดียวก็อาจโควตาหมดในไม่กี่นาที
 #
 # เก็บในหน่วยความจำ: บน serverless จะนับแยกตาม instance จึงกันได้ไม่สมบูรณ์
@@ -307,7 +307,7 @@ async def settings_page(request: Request, user: auth.User = Depends(require_admi
                 "ฐานข้อมูล" if settings_repo.get(settings_repo.KEY_SESSION_SECRET) else "-"
             ),
             "has_api_key": config.has_api_key(),
-            "api_key_from": "environment" if config.GEMINI_API_KEY else (
+            "api_key_from": "environment" if config.ANTHROPIC_API_KEY else (
                 "ฐานข้อมูล" if config.has_api_key() else "-"
             ),
             "chunk_count": len(store.chunks),
@@ -325,13 +325,13 @@ async def settings_api_key(
 ):
     key = api_key.strip()
     try:
-        await run_in_threadpool(settings_repo.set, settings_repo.KEY_GEMINI_API_KEY, key)
+        await run_in_threadpool(settings_repo.set, settings_repo.KEY_ANTHROPIC_API_KEY, key)
     except Exception as exc:  # noqa: BLE001
         _flash(request, f"บันทึกคีย์ไม่สำเร็จ: {exc}", "error")
         return RedirectResponse("/admin/settings", status_code=HTTP_303_SEE_OTHER)
 
     # อย่าเขียนคีย์ลง log — บอกแค่ว่าใครเปลี่ยนและยาวเท่าไร
-    log.info("อัปเดต Gemini API key (โดย %s, ยาว %d ตัวอักษร)", user.username, len(key))
+    log.info("อัปเดต Claude API key (โดย %s, ยาว %d ตัวอักษร)", user.username, len(key))
     _flash(request, "บันทึกคีย์แล้ว ระบบพร้อมตอบคำถามทันที")
     return RedirectResponse("/admin/settings", status_code=HTTP_303_SEE_OTHER)
 
@@ -673,7 +673,7 @@ async def index(request: Request):
             "title": config.APP_TITLE,
             "subtitle": config.APP_SUBTITLE,
             "has_api_key": config.has_api_key(),
-            "chat_model": config.GEMINI_CHAT_MODEL,
+            "chat_model": config.CLAUDE_MODEL,
             "chunk_count": len(store.chunks),
             # ชื่อไฟล์แสดงเฉพาะแอดมิน (template กรองอีกชั้นด้วย can_manage)
             "sources": store.sources() if (user and user.is_admin) else [],
@@ -699,7 +699,7 @@ async def status(request: Request):
     return {
         "user": ({"username": user.username, "role": user.role} if user else None),
         "has_api_key": config.has_api_key(),
-        "chat_model": config.GEMINI_CHAT_MODEL,
+        "chat_model": config.CLAUDE_MODEL,
         "embed_model": config.GEMINI_EMBED_MODEL,
         "embed_backend": store.backend,
         "chunk_count": len(store.chunks),
@@ -720,7 +720,7 @@ async def status(request: Request):
 async def api_ask(request: Request, payload: AskRequest):
     """ถามคำถาม — เปิดให้ทุกคนที่มีลิงก์ ไม่ต้องล็อกอิน
 
-    มีการจำกัดจำนวนคำถามต่อ IP เพราะทุกคำถามใช้โควตา Gemini
+    มีการจำกัดจำนวนคำถามต่อ IP เพราะทุกคำถามเสียค่า Claude API
     ถ้าไม่จำกัด ลิงก์หลุดครั้งเดียวโควตาหมดได้ในไม่กี่นาที
     """
     user = current_user(request)
@@ -897,7 +897,7 @@ async def healthz():
     has_secret = auth.has_session_secret()
 
     if not has_key:
-        problems.append("ยังไม่ได้ตั้ง GEMINI_API_KEY -> ตอบคำถามไม่ได้")
+        problems.append("ยังไม่ได้ตั้ง ANTHROPIC_API_KEY -> ตอบคำถามไม่ได้")
     if not has_secret:
         problems.append(
             "ยังไม่ได้ตั้ง SESSION_SECRET -> ล็อกอินไม่สำเร็จ (คุกกี้ใช้ต่อไม่ได้)"
@@ -934,7 +934,7 @@ async def healthz():
     return {
         "status": "ok" if not problems else "misconfigured",
         "checks": {
-            "gemini_api_key": has_key,
+            "anthropic_api_key": has_key,
             "session_secret": has_secret,
             "session_https_only": config.SESSION_HTTPS_ONLY,
             "read_only_filesystem": config.READ_ONLY_FS,
@@ -946,7 +946,7 @@ async def healthz():
             "object_storage": objectstore.backend(),
             "user_accounts": user_count,
             "users_file_ok": not auth.users_file_error,
-            "chat_model": config.GEMINI_CHAT_MODEL,
+            "chat_model": config.CLAUDE_MODEL,
         },
         "problems": problems,
     }

@@ -74,7 +74,7 @@ def __getattr__(name: str):
 
 
 def storage_backend() -> str:
-    """'postgres' หรือ 'json' — ใช้บอกใน /healthz ว่าข้อมูลบัญชีอยู่ที่ไหน"""
+    """'supabase' / 'postgres' / 'json' — ใช้บอกใน /healthz ว่าข้อมูลบัญชีอยู่ที่ไหน"""
     return users_repo.backend()
 
 
@@ -187,6 +187,10 @@ def register(raw_username: str, password: str, confirm: str) -> User:
 
     # คนแรกที่สมัคร = admin
     role = ROLE_ADMIN if users_repo.count() == 0 else ROLE_MEMBER
+
+    # อ่านฐานข้อมูลไม่ได้ count() ก็คืน 0 เหมือนกัน — ห้ามแจกสิทธิ์ admin เพราะเหตุนี้
+    if users_repo.last_error():
+        raise AuthError("ระบบติดต่อฐานข้อมูลไม่ได้ในตอนนี้ รบกวนลองใหม่อีกครั้งนะคะ")
 
     _upsert(username, _new_record(password, role))
     log.info("สมัครสมาชิกใหม่: %s (สิทธิ์ %s)", username, role)

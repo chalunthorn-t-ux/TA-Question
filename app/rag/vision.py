@@ -1,7 +1,7 @@
-"""ถอดข้อความจากรูปภาพที่ฝังในเอกสารด้วย Gemini Vision
+"""ถอดข้อความจากรูปภาพที่ฝังในเอกสารด้วย Claude Vision
 
 เอกสารอบรมภาษาไทยมักแปะตารางหรือ screenshot เป็นรูปภาพ ซึ่งสกัดเป็นข้อความไม่ได้
-โมดูลนี้ส่งรูปไปให้ Gemini ถอดเป็นตาราง Markdown แล้ว cache ผลไว้
+โมดูลนี้ส่งรูปไปให้ Claude ถอดเป็นตาราง Markdown แล้ว cache ผลไว้
 เพื่อไม่ให้เสียค่า API ซ้ำทุกครั้งที่ ingest ใหม่
 """
 
@@ -13,13 +13,12 @@ import json
 import logging
 from pathlib import Path
 
-import httpx
-
 from .. import config
+from . import claude
 
 log = logging.getLogger(__name__)
 
-_TIMEOUT = httpx.Timeout(120.0, connect=15.0)
+_TIMEOUT_SECONDS = 120.0
 _CACHE_FILE = "vision_cache.json"
 
 # รูปเล็กมากมักเป็นไอคอน/โลโก้ ไม่คุ้มค่า API
@@ -61,52 +60,44 @@ def _save_cache(cache: dict[str, str]) -> None:
         log.warning("บันทึก vision cache ไม่ได้: %s", exc)
 
 
-def _guess_mime(name: str) -> str:
-    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    return {
-        "png": "image/png",
-        "jpg": "image/jpeg",
-        "jpeg": "image/jpeg",
-        "gif": "image/gif",
-        "bmp": "image/bmp",
-        "webp": "image/webp",
-        "tif": "image/tiff",
-        "tiff": "image/tiff",
-    }.get(ext, "image/png")
+def _guess_mime(data: bytes) -> str | None:
+    """ดูชนิดรูปจากไบต์จริง ไม่ใช่จากชื่อไฟล์ — ส่งไม่ตรงกับเนื้อรูปแล้ว Claude ปฏิเสธ"""
+    if data.startswith(b"\x89PNG"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
-def _call_gemini(data: bytes, mime: str) -> str:
-    url = f"{config.GEMINI_BASE_URL}/models/{config.GEMINI_CHAT_MODEL}:generateContent"
-    payload = {
-        "contents": [
+def _call_claude(data: bytes, mime: str) -> str:
+    response = claude.create(
+        claude.client().with_options(timeout=_TIMEOUT_SECONDS),
+        max_tokens=16000,
+        messages=[
             {
                 "role": "user",
-                "parts": [
-                    {"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}},
-                    {"text": PROMPT},
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime,
+                            "data": base64.standard_b64encode(data).decode("ascii"),
+                        },
+                    },
+                    {"type": "text", "text": PROMPT},
                 ],
             }
         ],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
-    }
-
-    with httpx.Client(timeout=_TIMEOUT) as client:
-        resp = client.post(
-            url,
-            headers={
-                "x-goog-api-key": config.gemini_api_key(),
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
-    if resp.status_code >= 400:
-        raise RuntimeError(f"Gemini vision ตอบกลับ {resp.status_code}: {resp.text[:200]}")
-
-    candidates = resp.json().get("candidates") or []
-    if not candidates:
-        return ""
-    parts = candidates[0].get("content", {}).get("parts", []) or []
-    return "".join(p.get("text", "") for p in parts).strip()
+    )
+    if response.stop_reason in ("refusal", "max_tokens"):
+        # อย่าให้ผลที่ขาดครึ่งถูก cache แล้วใช้ตลอดไป
+        raise RuntimeError(f"Claude ถอดรูปไม่สำเร็จ (stop_reason={response.stop_reason})")
+    return claude.text_of(response)
 
 
 def transcribe(images: list[tuple[str, bytes]]) -> list[tuple[str, str]]:
@@ -116,7 +107,7 @@ def transcribe(images: list[tuple[str, bytes]]) -> list[tuple[str, str]]:
     """
     if not config.has_api_key() or not images:
         if images and not config.has_api_key():
-            log.warning("พบรูปภาพ %d รูป แต่ยังไม่มี GEMINI_API_KEY — ข้ามการอ่านรูป", len(images))
+            log.warning("พบรูปภาพ %d รูป แต่ยังไม่มี ANTHROPIC_API_KEY — ข้ามการอ่านรูป", len(images))
         return []
 
     cache = _load_cache()
@@ -131,8 +122,12 @@ def transcribe(images: list[tuple[str, bytes]]) -> list[tuple[str, str]]:
         if key in cache:
             text = cache[key]
         else:
+            mime = _guess_mime(data)
+            if mime is None:
+                log.warning("ข้ามรูป %s — Claude รับเฉพาะ PNG JPEG GIF WebP", name)
+                continue
             try:
-                text = _call_gemini(data, _guess_mime(name))
+                text = _call_claude(data, mime)
             except Exception as exc:  # noqa: BLE001 — รูปเดียวพังไม่ควรล้มทั้งไฟล์
                 log.warning("อ่านรูป %s ไม่ได้: %s", name, exc)
                 continue

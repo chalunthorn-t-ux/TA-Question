@@ -1,10 +1,10 @@
-# 🎓 TA Assistant — เว็บตอบคำถามสำหรับ TA ใหม่ (RAG + Gemini)
+# 🎓 TA Assistant — เว็บตอบคำถามเรื่องหลักสูตรและงาน TA (RAG + Claude)
 
 เว็บแอปถาม-ตอบที่ตอบจาก **เอกสารจริงขององค์กร** เท่านั้น พร้อมแสดงแหล่งอ้างอิงทุกคำตอบ
 เพื่อให้ TA (Training Assistant) คนใหม่ตรวจสอบย้อนกลับได้ ไม่ต้องเชื่อ AI แบบตาบอด
 
 ```
-คำถาม ─▶ embed ─▶ ค้น hybrid (semantic + keyword) ─▶ context 5 อันดับ ─▶ Gemini ─▶ คำตอบ + [1][2][3]
+คำถาม ─▶ ค้น hybrid (เวกเตอร์ + keyword) ─▶ context 5 อันดับ + สารบัญหลักสูตร ─▶ Claude ─▶ คำตอบ
 ```
 
 > **บริบทที่ prompt ตั้งไว้** — สถาบันฝึกอบรม 9Expert Training: คลาส Public / In-house,
@@ -28,10 +28,12 @@ py -3 -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r requirements.t
 Copy-Item .env.example .env
 ```
 
-แล้วเปิด `.env` ใส่คีย์จาก [Google AI Studio](https://aistudio.google.com/apikey)
+แล้วเปิด `.env` ใส่คีย์จาก [Claude Console](https://platform.claude.com/settings/keys)
+และ connection string ของ Supabase (ดูหัวข้อถัดไป — เว้นว่างไว้ก่อนได้ถ้าแค่ลองในเครื่อง)
 
 ```ini
-GEMINI_API_KEY=AIza...
+ANTHROPIC_API_KEY=sk-ant-...
+DATABASE_URL=postgresql://postgres.<ref>:<รหัสผ่าน>@aws-0-<region>.pooler.supabase.com:6543/postgres
 ```
 
 > ถ้ายังไม่ใส่คีย์ ระบบจะยังเปิดได้ในโหมด **ค้นหาเท่านั้น** (แสดงข้อความที่ค้นเจอแต่ไม่สรุปคำตอบ)
@@ -47,38 +49,79 @@ GEMINI_API_KEY=AIza...
 
 ---
 
+## เก็บ user / admin ใน Supabase
+
+1. สร้างโปรเจกต์ที่ [supabase.com](https://supabase.com/dashboard) แล้วจดรหัสผ่านฐานข้อมูลไว้
+2. กด **Connect** → เลือก **Transaction pooler** (พอร์ต 6543) → ก็อปมาใส่ `DATABASE_URL` ใน `.env`
+   แล้วแทน `[YOUR-PASSWORD]` ด้วยรหัสผ่านจริง (ถ้ารหัสผ่านมี `%` ให้เขียนเป็น `%25`)
+3. สร้างตารางและผู้ดูแลคนแรก
+
+```bash
+python scripts/users.py init-db
+python scripts/users.py add <ชื่อผู้ใช้> --admin
+```
+
+| ตาราง | เก็บอะไร |
+|---|---|
+| `users` | ชื่อผู้ใช้, hash รหัสผ่าน (PBKDF2), `role` = `admin` / `member`, เวลาเข้าล่าสุด |
+| `app_settings` | คีย์เซ็นคุกกี้ และ Claude API key ที่บันทึกจากหน้า `/admin/settings` |
+| `unanswered` | คำถามที่ระบบตอบไม่ได้ |
+| `app_files` | index และเอกสารต้นฉบับ (เมื่อไม่ได้ใช้ Vercel Blob) |
+
+> 🔒 **Row Level Security เปิดไว้ทุกตารางโดยไม่มี policy โดยตั้งใจ** — Supabase เปิดตารางใน `public`
+> ให้เรียกผ่าน REST ด้วย anon key ได้ ถ้าไม่ปิดไว้ hash รหัสผ่านจะถูกอ่านจากภายนอกได้
+> อย่าเพิ่ม policy หรือปิด RLS ของตารางเหล่านี้ ตัวเว็บต่อฐานข้อมูลตรงจึงไม่ได้รับผลกระทบ
+
+ระบบนี้ใช้ Supabase เป็นฐานข้อมูล Postgres เท่านั้น ไม่ได้ใช้ Supabase Auth
+บัญชีจึงอยู่ใน **Table Editor → users** ไม่ใช่เมนู Authentication
+
+---
+
+## ความรู้จากไฟล์หลักสูตร (`chatbot_dataset.xlsx`)
+
+วางไฟล์ไว้ใน `data/` แล้วรัน `python scripts/ingest.py --replace` (หรืออัปโหลดที่ `/admin/knowledge`)
+ตารางที่มีคอลัมน์ **`ชื่อหลักสูตร`** จะถูกอ่านแบบพิเศษ
+
+- ทุก chunk มีชื่อหลักสูตร หมวด และราคากำกับ — หนึ่งแถวยาวได้หลายพันตัวอักษร ถ้าตัดตรง ๆ
+  ชิ้นท้าย ๆ จะไม่รู้ว่าเป็นของหลักสูตรไหน
+- สร้าง **สารบัญหลักสูตร** (ชื่อ + ราคาทั้งหมด) แนบให้โมเดลทุกคำถาม จึงตอบ "มีกี่หลักสูตร" หรือ "อันไหนถูกสุด" ได้
+- หลักสูตร 2 อันดับแรกที่ค้นเจอจะส่งเนื้อหาเต็มทั้งหลักสูตร ไม่ใช่เฉพาะชิ้นที่ตรง
+
+---
+
 ## Deploy บน Vercel
 
 Vercel รันแบบ serverless — **ดิสก์อ่านได้อย่างเดียว** ทุกอย่างที่ต้องเขียนจึงต้องออกไปอยู่ข้างนอก
 
 | ของ | อยู่ที่ | อัปเดตยังไง |
 |---|---|---|
-| บัญชีผู้ใช้ + log คำถามที่ตอบไม่ได้ | Postgres (Neon) | เว็บเขียนเองได้ตามปกติ |
+| บัญชีผู้ใช้ + log คำถามที่ตอบไม่ได้ | Postgres (Supabase) | เว็บเขียนเองได้ตามปกติ |
 | index ความรู้ (`index.json` + `vectors.npy`) | Vercel Blob | build ในเครื่องแล้ว push |
 | เอกสารที่อัปผ่านหน้าเว็บ | Vercel Blob ใต้ `docs/` | ดึงลงเครื่องด้วย `pull_docs.py` |
 
 ### 1. ผูกที่เก็บข้อมูล
 
-Vercel → **Storage** → Marketplace → **Neon** → Create → Connect to project (ได้ `DATABASE_URL`)
+ฐานข้อมูล: ใส่ `DATABASE_URL` ของ Supabase เป็น environment variable
+(หรือ Vercel → **Storage** → Marketplace → **Supabase** → Connect ซึ่งฉีด `POSTGRES_URL` ให้ ระบบรับได้เหมือนกัน)
 Vercel → **Storage** → **Blob** → Create → Connect to project (ได้ `BLOB_READ_WRITE_TOKEN`)
 
-ใช้ connection string แบบ **pooled** (มี `-pooler`) เสมอ เพราะ serverless เปิด connection ใหม่ทุก request
+ใช้ connection string แบบ **Transaction pooler** (พอร์ต 6543) เสมอ เพราะ serverless เปิด connection ใหม่ทุก request
 ก็อปทั้งสองค่ามาใส่ `.env` ในเครื่องด้วย เพราะสคริปต์ฝั่ง dev ต้องใช้
 
 ### 2. ตั้ง environment variable ที่ Vercel
 
 > 💡 **จำเป็นจริง ๆ แค่ `DATABASE_URL` ตัวเดียว** — ที่เหลือตั้งจากหน้าเว็บได้
 > ถ้ามีฐานข้อมูล ระบบจะสร้างคีย์เซ็นคุกกี้เก็บไว้เอง เก็บ index ลง Postgres แทน Blob
-> และรับ Gemini API key จากหน้า `/admin/settings` ได้โดยไม่ต้อง deploy ใหม่
+> และรับ Claude API key จากหน้า `/admin/settings` ได้โดยไม่ต้อง deploy ใหม่
 > ตั้ง env ยังเร็วกว่าและเหมาะกับ production แต่ไม่ใช่เงื่อนไขบังคับอีกต่อไป
 
 
 | ตัวแปร | จำเป็น | หมายเหตุ |
 |---|---|---|
-| `GEMINI_API_KEY` | ✅ | ไม่มีก็ตอบคำถามไม่ได้ |
+| `ANTHROPIC_API_KEY` | ✅ | ไม่มีก็ตอบคำถามไม่ได้ |
 | `SESSION_SECRET` | ✅ | **ตั้งเองเสมอ** ไม่งั้นคีย์เปลี่ยนทุก cold start = ล็อกอินไม่ผ่านสักครั้ง |
 | `SESSION_HTTPS_ONLY` | ✅ | ตั้ง `1` |
-| `DATABASE_URL` | ✅ | Neon ฉีดให้ตอน Connect |
+| `DATABASE_URL` | ✅ | Supabase → Connect → Transaction pooler |
 | `BLOB_READ_WRITE_TOKEN` | ✅ | Blob ฉีดให้ตอน Connect |
 | `INDEX_BLOB_PREFIX` | แนะนำ | ค่าสุ่มยาว ๆ เช่น `idx-9f3a1c7b8e` — ดูหัวข้อความปลอดภัยข้างล่าง |
 
@@ -110,7 +153,7 @@ python scripts/ingest.py --push  # build index แล้วส่งขึ้น
 เปิด `/healthz` — `problems` ต้องว่าง และดูที่ `checks`:
 
 ```jsonc
-"user_storage": "postgres",   // ไม่ใช่ "json"
+"user_storage": "supabase",   // ไม่ใช่ "json"
 "index_source": "blob",       // ไม่ใช่ "disk" หรือ "none"
 "blob_storage": true,
 "session_secret": true
@@ -153,10 +196,11 @@ C:\Knowleage\
 │   └── rag/
 │       ├── loaders.py     PDF/Word/Excel/CSV/MD → RawSection
 │       ├── chunker.py     ตัด chunk แบบ recursive (รองรับภาษาไทย)
-│       ├── embedder.py    Gemini embedding + fallback แบบ local
+│       ├── embedder.py    เวกเตอร์ n-gram ในเครื่อง (หรือ Gemini ถ้าใส่คีย์)
 │       ├── store.py       vector store + ค้นแบบ hybrid (cosine + BM25)
-│       ├── vision.py      อ่านตาราง/ภาพในเอกสารด้วย Gemini Vision (+ cache)
-│       ├── llm.py         prompt + เรียก Gemini generateContent (retry อัตโนมัติ)
+│       ├── claude.py      จุดเดียวที่เรียก Claude API
+│       ├── vision.py      อ่านตาราง/ภาพในเอกสารด้วย Claude Vision (+ cache)
+│       ├── llm.py         prompt + สรุปคำตอบ (retry ภายในงบเวลา)
 │       └── pipeline.py    ingest() ask() และดึง index จาก Blob
 ├── templates/index.html   หน้าเว็บ
 ├── static/css|js/         ธีมและ logic ฝั่ง client
@@ -182,8 +226,12 @@ C:\Knowleage\
 
 | ส่วน | วิธี | น้ำหนัก |
 |---|---|---|
-| Semantic | cosine similarity ของ Gemini embedding | `HYBRID_ALPHA` (0.7) |
-| Keyword | BM25 บน character 3-gram (ไม่ต้องตัดคำ) | `1 - HYBRID_ALPHA` (0.3) |
+| เวกเตอร์ | cosine similarity (n-gram ในเครื่อง หรือ Gemini embedding ถ้าใส่ `GEMINI_API_KEY`) | `HYBRID_ALPHA` (0.7) |
+| Keyword | BM25 บน character 3-gram (ไม่ต้องตัดคำ) ถ่วงน้ำหนักคำอังกฤษ/ตัวเลขให้สูงกว่า | `1 - HYBRID_ALPHA` (0.3) |
+
+Claude ไม่มี API สำหรับ embedding ค่าเริ่มต้นจึงค้นจากตัวอักษรล้วน — แม่นกับชื่อเฉพาะ
+แต่คำถามที่ไม่มีคำตรงกับเอกสารเลย (เช่น "อยากสร้างแอปมือถือ") จะค้นเนื้อหาได้ไม่ดี
+ใส่ `GEMINI_API_KEY` แล้วสร้าง index ใหม่ด้วย `--replace` เพื่อให้ค้นตามความหมายได้
 
 **Excel FAQ ฉลาดขึ้นอัตโนมัติ** — ถ้าไฟล์มีคอลัมน์ชื่อ `คำถาม`/`question` และ `คำตอบ`/`answer`
 loader จะจับคู่ให้ 1 แถว = 1 chunk ทำให้ค้นแม่นกว่าการโยนทั้งชีตเข้าไป
@@ -192,7 +240,7 @@ loader จะจับคู่ให้ 1 แถว = 1 chunk ทำให้�
 ถ้าไม่พบข้อมูลต้องบอกว่า "ยังไม่พบข้อมูลนี้ในเอกสารที่มีอยู่" แล้วแนะนำว่าควรถามใครต่อ
 ดูและแก้ได้ที่ [`app/rag/llm.py`](app/rag/llm.py)
 
-**Fallback ไม่พังทั้งระบบ** — ถ้า Gemini ล่มหรือไม่มีคีย์ ระบบยังคืนข้อความที่ค้นเจอให้อ่านเอง
+**Fallback ไม่พังทั้งระบบ** — ถ้า Claude ล่มหรือไม่มีคีย์ ระบบยังคืนข้อความที่ค้นเจอให้อ่านเอง
 (`status: "retrieval_only"`) ดีกว่าขึ้นหน้า error เปล่า
 
 ---
@@ -257,8 +305,11 @@ loader จะจับคู่ให้ 1 แถว = 1 chunk ทำให้�
 
 | ตัวแปร | ค่าเริ่มต้น | ความหมาย |
 |---|---|---|
-| `GEMINI_CHAT_MODEL` | `gemini-2.5-flash` | โมเดลสรุปคำตอบ |
-| `GEMINI_EMBED_MODEL` | `gemini-embedding-001` | โมเดล embedding |
+| `ANTHROPIC_API_KEY` | (ว่าง) | คีย์ Claude API |
+| `ANSWER_MODEL` | `claude-opus-5-5` | โมเดลสรุปคำตอบและอ่านรูป |
+| `ANSWER_EFFORT` | `low` | ระดับการคิดก่อนตอบ (`low`–`max`) ยิ่งสูงยิ่งช้าและแพง |
+| `GEMINI_API_KEY` | (ว่าง) | ไม่บังคับ — ใช้ทำ embedding เท่านั้น |
+| `GEMINI_EMBED_MODEL` | `gemini-embedding-001` | โมเดล embedding (เมื่อใส่คีย์ Gemini) |
 | `GEMINI_EMBED_DIM` | `768` | มิติเวกเตอร์ (แก้แล้วต้อง ingest ใหม่) |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `900` / `150` | ขนาด chunk (ตัวอักษร) |
 | `TOP_K` | `5` | จำนวน chunk ที่ส่งให้ LLM |
@@ -269,7 +320,7 @@ loader จะจับคู่ให้ 1 แถว = 1 chunk ทำให้�
 | `INDEX_BLOB_PREFIX` | (ว่าง) | โฟลเดอร์นำหน้าใน Blob — ต้องตรงกันทั้งฝั่ง push และฝั่งเว็บ |
 | `BLOB_ACCESS` | `private` | โหมดของ blob store ต้องตรงกับที่เลือกตอนสร้าง |
 
-⚠️ **แก้ `GEMINI_EMBED_MODEL` หรือ `GEMINI_EMBED_DIM` แล้วต้องกด "สร้าง Index" ใหม่**
+⚠️ **ใส่/เอา `GEMINI_API_KEY` ออก หรือแก้ `GEMINI_EMBED_*` แล้วต้องกด "สร้างใหม่ทั้งหมด"**
 เวกเตอร์คนละโมเดลเทียบคะแนนกันไม่ได้
 
 ---
@@ -296,10 +347,10 @@ PDF ที่สร้างจาก Word มักทำ **สระอำแ�
 **ถ้ามีทั้งสองรูปแบบ ให้ใส่แค่ `.docx` ใน `data/`** เก็บ PDF ไว้ที่อื่น
 (โปรเจกต์นี้ใช้ `source-pdf/`) ไม่งั้นเนื้อหาจะซ้ำและกินโควตา top-k ไปเปล่า ๆ
 
-### 👁️ อ่านตาราง/ภาพในเอกสารด้วย Gemini Vision
+### 👁️ อ่านตาราง/ภาพในเอกสารด้วย Claude Vision
 
 เอกสารอบรมมักแปะตารางเป็น **รูปภาพ** ซึ่งสกัดเป็นข้อความไม่ได้เลย
-[`app/rag/vision.py`](app/rag/vision.py) จะดึงรูปออกมาส่งให้ Gemini ถอดเป็นตาราง Markdown ตอน ingest
+[`app/rag/vision.py`](app/rag/vision.py) จะดึงรูปออกมาส่งให้ Claude ถอดเป็นตาราง Markdown ตอน ingest
 
 ตัวอย่างจริงในโปรเจกต์นี้ — `เงื่อนไขคำนวณเวลาอบรม.docx` มีข้อความแค่ 76 ตัวอักษร
 แต่ตารางเกณฑ์ 80% ทั้งตารางเป็น PNG ขนาด 122 KB ถ้าไม่มี Vision ระบบจะตอบคำถาม
@@ -315,7 +366,7 @@ PDF ที่สร้างจาก Word มักทำ **สระอำแ�
 
 | อาการ | สาเหตุ / ทางแก้ |
 |---|---|
-| แจ้งเตือน "ใช้ embedding สำรอง (hashing)" | ยังไม่ใส่ `GEMINI_API_KEY` หรือคีย์ผิด — คุณภาพการค้นจะต่ำกว่าปกติ |
+| ต่อ Supabase ไม่ได้ / timeout | ใช้ Direct connection อยู่ (ต้องมี IPv6) — เปลี่ยนเป็น Transaction pooler และโปรเจกต์ฟรีที่ไม่ได้ใช้นานจะถูกพัก ต้องกด Restore |
 | ตอบว่า "ยังไม่มีข้อมูลในระบบ" | ยังไม่ได้กด **สร้าง Index** หลังอัปโหลดไฟล์ |
 | `index เสียหาย: จำนวน chunk ไม่ตรง` | ลบโฟลเดอร์ `storage/` แล้วสร้าง index ใหม่ |
 | อัปไฟล์ใหม่แล้วเอกสารเก่าหาย | เกิดกับเวอร์ชันเก่าที่ ingest สร้างทับทั้งก้อน — ตอนนี้เป็นแบบเพิ่มเข้าไปแล้ว กู้ของเก่าด้วย `python scripts/restore_index.py --apply` |
@@ -323,7 +374,7 @@ PDF ที่สร้างจาก Word มักทำ **สระอำแ�
 | PDF อ่านได้ 0 ส่วน | เป็น PDF สแกน ต้อง OCR ก่อน (เช่นด้วย `ocrmypdf`) |
 | ล็อกอินแล้วเด้งกลับหน้า login ทุกครั้ง (บน Vercel) | ยังไม่ได้ตั้ง `SESSION_SECRET` และยังไม่มี `DATABASE_URL` ให้เก็บคีย์แทน |
 | สมัครสมาชิกไม่ได้ บอกว่าเซิร์ฟเวอร์เขียนไฟล์ไม่ได้ | ยังไม่ได้ตั้ง `DATABASE_URL` |
-| ตอบว่ายังไม่ได้ตั้ง Gemini API key | ใส่คีย์ที่ `/admin/settings` ได้เลย ไม่ต้องแตะ env |
+| ตอบว่ายังไม่ได้เชื่อมต่อ AI | ใส่คีย์ที่ `/admin/settings` ได้เลย ไม่ต้องแตะ env |
 | push index แล้วเว็บยังตอบด้วยของเก่า | instance เดิมยังอุ่นอยู่ รอ cold start หรือ redeploy — เช็ค `/healthz` → `index_source` |
 
 ---

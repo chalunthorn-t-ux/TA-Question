@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from .. import config
+
 log = logging.getLogger(__name__)
 
 
@@ -140,7 +142,7 @@ def _docx_images(path: Path) -> list[tuple[str, bytes]]:
 def _sections_from_images(
     images: list[tuple[str, bytes]], source: str
 ) -> list[RawSection]:
-    """ส่งรูปไปให้ Gemini Vision ถอดข้อความ แล้วห่อเป็น RawSection"""
+    """ส่งรูปไปให้ Claude Vision ถอดข้อความ แล้วห่อเป็น RawSection"""
     if not images:
         return []
 
@@ -182,6 +184,12 @@ def _render_table(rows: list[list[str]]) -> str:
 # --------------------------------------------------------------------------- #
 _QUESTION_COLS = {"question", "คำถาม", "หัวข้อ", "q", "ประเด็น"}
 _ANSWER_COLS = {"answer", "คำตอบ", "รายละเอียด", "a", "คำอธิบาย"}
+
+# ตารางหลักสูตร (1 แถว = 1 หลักสูตร หลายคอลัมน์ยาว ๆ) — รู้ได้จากการมีคอลัมน์ชื่อหลักสูตร
+_COURSE_COLS = {"ชื่อหลักสูตร", "course", "course name"}
+_CATEGORY_COLS = {"หัวข้อโปรแกรม", "หมวด", "หมวดหมู่", "category"}
+_PRICE_COLS = {"ราคา (บาท)", "ราคา", "price"}
+_IMAGE_COLS = {"รูปภาพ", "รูป", "image"}
 
 
 def _read_csv_sheet(path: Path) -> list[list[str]]:
@@ -232,6 +240,93 @@ def _read_xls_sheets(path: Path) -> dict[str, list[list[str]]]:
     }
 
 
+def _price_text(raw: str) -> str:
+    """14900 -> "14,900 บาท" ส่วนข้อความอย่าง "ขอใบเสนอราคา" คงไว้ตามเดิม"""
+    try:
+        return f"{float(raw.replace(',', '')):,.0f} บาท"
+    except ValueError:
+        return raw or "ไม่ระบุ"
+
+
+def _load_courses(
+    path: Path, sheet_name: str, header: list[str], rows: list[list[str]], lookup: dict[str, int]
+) -> list[RawSection]:
+    """ตารางหลักสูตร — ทุก chunk ต้องรู้ว่าตัวเองเป็นของหลักสูตรไหน
+
+    หนึ่งแถวยาวได้หลายพันตัวอักษร ถ้าตัด chunk ตรง ๆ ชิ้นที่สองเป็นต้นไปจะเหลือแต่หัวข้อย่อย
+    ลอย ๆ ไม่มีชื่อหลักสูตร ค้นเจอก็ตอบไม่ได้ว่าเป็นของอะไร จึงส่ง prefix ให้ chunker เติมทุกชิ้น
+
+    และสร้าง "สารบัญหลักสูตร" อีกหนึ่งก้อน เพราะคำถามแบบ "มีกี่หลักสูตร" "อันไหนถูกสุด"
+    ต้องเห็นทุกแถวพร้อมกัน การค้นมาแค่ 5 ชิ้นตอบไม่ได้
+    """
+    def col(names: set[str]) -> int | None:
+        return next((i for h, i in lookup.items() if h in names), None)
+
+    name_idx, cat_idx, price_idx = col(_COURSE_COLS), col(_CATEGORY_COLS), col(_PRICE_COLS)
+    body_cols = [
+        i for i, h in enumerate(header)
+        if i not in (name_idx, cat_idx, price_idx)
+        and h.lower() not in _IMAGE_COLS
+        and not re.fullmatch(r"คอลัมน์\d+", h)          # คอลัมน์ไม่มีหัว เช่น URL รูปปก
+    ]
+
+    sections: list[RawSection] = []
+    catalog: dict[str, list[str]] = {}
+
+    for row_no, row in enumerate(rows, start=2):
+        cells = row + [""] * (len(header) - len(row))
+        name = " ".join(cells[name_idx].split())
+        if not name:
+            continue
+        category = (cells[cat_idx] if cat_idx is not None else "") or "อื่น ๆ"
+        price = _price_text(cells[price_idx]) if price_idx is not None else "ไม่ระบุ"
+        catalog.setdefault(category, []).append(f"- {name} — {price}")
+
+        base = f"หลักสูตร: {name} | หมวด: {category} | ราคา: {price}"
+        meta = {"group": f"{path.name}#{sheet_name}#{row_no}", "public": True}
+        locator = f"{sheet_name} · แถว {row_no} · {name}"
+
+        def add(text: str, prefix: str) -> None:
+            sections.append(
+                RawSection(
+                    text=clean_text(text), source=path.name, locator=locator,
+                    meta={**meta, "prefix": prefix},
+                )
+            )
+
+        # คอลัมน์สั้นรวมกันได้จนเต็ม chunk ส่วนคอลัมน์ยาวแยกก้อน พร้อมหัวข้อกำกับทุกชิ้น
+        buf = ""
+        for i in body_cols:
+            value = cells[i]
+            if not value:
+                continue
+            block = f"{header[i]}:\n{value}"
+            if len(block) > config.CHUNK_SIZE:
+                if buf:
+                    add(buf, base)
+                    buf = ""
+                add(value, f"{base}\n{header[i]}:")
+            elif buf and len(buf) + len(block) > config.CHUNK_SIZE:
+                add(buf, base)
+                buf = block
+            else:
+                buf = f"{buf}\n\n{block}" if buf else block
+        if buf:
+            add(buf, base)
+
+    if catalog:
+        total = sum(len(v) for v in catalog.values())
+        parts = [f"รายชื่อหลักสูตรทั้งหมด {total} หลักสูตร ใน {len(catalog)} หมวด"]
+        parts += [f"{cat} ({len(v)} หลักสูตร)\n" + "\n".join(v) for cat, v in catalog.items()]
+        sections.append(
+            RawSection(
+                text="\n\n".join(parts), source=path.name,
+                locator=f"{sheet_name} · สารบัญหลักสูตร", meta={"kind": "catalog", "public": True},
+            )
+        )
+    return sections
+
+
 def load_tabular(path: Path) -> list[RawSection]:
     """Excel/CSV — ถ้าเป็นตาราง FAQ (มีคอลัมน์คำถาม/คำตอบ) จะจับคู่ให้เป็น 1 chunk ต่อ 1 แถว"""
     suffix = path.suffix.lower()
@@ -252,6 +347,10 @@ def load_tabular(path: Path) -> list[RawSection]:
         lookup = {h.lower(): i for i, h in enumerate(header)}
         q_idx = next((lookup[k] for k in lookup if k in _QUESTION_COLS), None)
         a_idx = next((lookup[k] for k in lookup if k in _ANSWER_COLS), None)
+
+        if any(k in _COURSE_COLS for k in lookup):
+            sections.extend(_load_courses(path, sheet_name, header, rows[1:], lookup))
+            continue
 
         for row_no, row in enumerate(rows[1:], start=2):   # แถว 1 = header
             cells = [c.strip() for c in row] + [""] * (len(header) - len(row))

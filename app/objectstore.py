@@ -8,7 +8,7 @@
     มีแต่ DATABASE_URL        -> เก็บเป็น bytea ใน Postgres
     ไม่มีทั้งคู่              -> ปิดการใช้งาน (รันในเครื่องก็ใช้ดิสก์ตามปกติ)
 
-index ทั้งก้อนราว 60 KB และเอกสารหลัก MB ซึ่ง Neon free tier (0.5 GB) รับไหวสบาย
+index ทั้งก้อนราว 60 KB และเอกสารหลัก MB ซึ่ง Supabase free tier (0.5 GB) รับไหวสบาย
 """
 
 from __future__ import annotations

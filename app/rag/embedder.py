@@ -1,7 +1,8 @@
-"""สร้าง embedding ด้วย Gemini API (มี fallback แบบ local ถ้ายังไม่ใส่ API key)
+"""สร้าง embedding สำหรับค้นเอกสาร
 
-Fallback ใช้ hashing ของ character n-gram — ไม่ฉลาดเท่าโมเดลจริง แต่ทำให้
-ระบบเดินได้ทันทีตอนดู template และตัวเลข dimension ยังเข้ากันได้
+Claude ไม่มี API สำหรับ embedding ค่าเริ่มต้นจึงเป็น hashing ของ character n-gram
+ที่คำนวณในเครื่อง ไม่ต้องมีคีย์ ไม่เสียค่าใช้จ่าย — จับคู่จากตัวอักษร ไม่เข้าใจความหมาย
+ถ้าใส่ GEMINI_API_KEY ไว้ด้วย จะใช้ Gemini embedding ซึ่งค้นคำพ้องความหมายได้ดีกว่า
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ def _normalize(mat: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- #
-# Fallback: hashing vectorizer (ไม่ต้องต่อเน็ต)
+# ค่าเริ่มต้น: hashing vectorizer (ไม่ต้องต่อเน็ต)
 # --------------------------------------------------------------------------- #
 def _char_ngrams(text: str, n: int = 3) -> list[str]:
     text = " ".join(text.lower().split())
@@ -103,7 +104,7 @@ def embed_documents(texts: list[str]) -> tuple[np.ndarray, str]:
     if not texts:
         return np.zeros((0, config.GEMINI_EMBED_DIM), dtype=np.float32), "none"
 
-    if config.has_api_key():
+    if config.gemini_api_key():
         try:
             return _gemini_embed(texts, "RETRIEVAL_DOCUMENT"), config.GEMINI_EMBED_MODEL
         except Exception as exc:  # noqa: BLE001 — ล้มแล้วยังต้องใช้งานต่อได้
@@ -114,10 +115,16 @@ def embed_documents(texts: list[str]) -> tuple[np.ndarray, str]:
 
 def embed_query(text: str, backend: str = "") -> np.ndarray:
     """embed คำถาม — ต้องใช้ backend เดียวกับที่สร้าง index ไว้ ไม่งั้นคะแนนเทียบกันไม่ได้"""
-    if backend == "hashing-fallback" or not config.has_api_key():
+    if backend == "hashing-fallback":
         return _hash_embed([text], config.GEMINI_EMBED_DIM)[0]
-    try:
-        return _gemini_embed([text], "RETRIEVAL_QUERY")[0]
-    except Exception as exc:  # noqa: BLE001
-        log.warning("embed คำถามด้วย Gemini ไม่ได้ (%s) — ใช้ hashing", exc)
-        return _hash_embed([text], config.GEMINI_EMBED_DIM)[0]
+
+    # index สร้างด้วย Gemini แต่ตอนนี้เรียก Gemini ไม่ได้ -> คืนเวกเตอร์ศูนย์ ให้คะแนน semantic
+    # เท่ากันหมดแล้วเหลือ keyword ตัดสิน (เอาเวกเตอร์ hashing ไปเทียบกับของ Gemini มีแต่จะมั่ว)
+    if config.gemini_api_key():
+        try:
+            return _gemini_embed([text], "RETRIEVAL_QUERY")[0]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("embed คำถามด้วย Gemini ไม่ได้ (%s) — ค้นด้วย keyword อย่างเดียว", exc)
+    else:
+        log.warning("index สร้างด้วย %s แต่ไม่มี GEMINI_API_KEY — ค้นด้วย keyword อย่างเดียว", backend)
+    return np.zeros(config.GEMINI_EMBED_DIM, dtype=np.float32)

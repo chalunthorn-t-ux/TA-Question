@@ -86,6 +86,8 @@ def redact_sections(sections: list) -> int:
 
     total = 0
     for section in sections:
+        if section.meta.get("public"):     # ข้อมูลหลักสูตรไม่มีชื่อผู้เข้าอบรม มีแต่จะจับผิด
+            continue
         cleaned, n = redact_text(section.text)
         if n:
             section.text = cleaned

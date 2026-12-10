@@ -55,10 +55,10 @@
 
   <!-- ── บริการภายนอก ── -->
   <rect x="650" y="92" width="220" height="86" class="ext"/>
-  <text x="760" y="118" class="tb" text-anchor="middle">Google Gemini API</text>
-  <text x="760" y="140" class="ts" text-anchor="middle">gemini-embedding-001</text>
-  <text x="760" y="158" class="ts" text-anchor="middle">(สร้างเวกเตอร์ 768 มิติ)</text>
-  <text x="760" y="174" class="ts" text-anchor="middle">gemini-3.6-flash (สรุปคำตอบ)</text>
+  <text x="760" y="118" class="tb" text-anchor="middle">Claude API</text>
+  <text x="760" y="140" class="ts" text-anchor="middle">อ่านรูปในเอกสาร</text>
+  <text x="760" y="158" class="ts" text-anchor="middle">(ตาราง · ภาพหน้าจอ)</text>
+  <text x="760" y="174" class="ts" text-anchor="middle">claude-opus-5-5 (สรุปคำตอบ)</text>
 
   <path d="M572,135 L648,135" class="arrow"/>
   <path d="M648,150 L572,212" class="arrow"/>
@@ -69,7 +69,7 @@
 
   <path d="M258,448 h180 v76 a90,14 0 0 1 -180,0 v-76" class="store"/>
   <ellipse cx="348" cy="448" rx="90" ry="14" class="store"/>
-  <text x="348" y="452" class="tb" text-anchor="middle">PostgreSQL (Neon)</text>
+  <text x="348" y="452" class="tb" text-anchor="middle">PostgreSQL (Supabase)</text>
   <text x="348" y="484" class="ts" text-anchor="middle">บัญชีผู้ใช้ · ค่าตั้งระบบ</text>
   <text x="348" y="502" class="ts" text-anchor="middle">เอกสารต้นฉบับ · index</text>
   <text x="348" y="520" class="ts" text-anchor="middle">คำถามที่ตอบไม่ได้</text>

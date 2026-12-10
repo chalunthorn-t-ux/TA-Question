@@ -19,9 +19,10 @@ log = logging.getLogger(__name__)
 
 # คีย์ที่รองรับ — จำกัดไว้ไม่ให้กลายเป็นถังขยะ
 KEY_SESSION_SECRET = "session_secret"
-KEY_GEMINI_API_KEY = "gemini_api_key"
+KEY_ANTHROPIC_API_KEY = "anthropic_api_key"
+KEY_GEMINI_API_KEY = "gemini_api_key"       # ใช้ทำ embedding เท่านั้น
 
-_ALLOWED = {KEY_SESSION_SECRET, KEY_GEMINI_API_KEY}
+_ALLOWED = {KEY_SESSION_SECRET, KEY_ANTHROPIC_API_KEY, KEY_GEMINI_API_KEY}
 
 # อ่านบ่อยมาก (ทุกคำถามเรียก has_api_key) จึงจำไว้สั้น ๆ
 # ไม่งั้นกลายเป็นยิง query เพิ่มทุก request

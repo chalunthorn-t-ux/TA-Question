@@ -50,17 +50,21 @@ for _d in (DATA_DIR, INDEX_DIR):
     except OSError:
         READ_ONLY_FS = True
 
-# ---- Gemini ----
-# ค่าที่ตั้งไว้ตอน import — ใช้ผ่าน gemini_api_key() เสมอ เพราะมีทางเลือกจากฐานข้อมูลด้วย
+# ---- Claude (สรุปคำตอบ + อ่านรูปในเอกสาร) ----
+# ชื่อ env ไม่ขึ้นต้นด้วย CLAUDE_ เพราะ Claude Code ตั้ง CLAUDE_EFFORT ไว้ใน shell ของมันเอง
+# ค่าที่ตั้งไว้ตอน import — ใช้ผ่าน anthropic_api_key() เสมอ เพราะมีทางเลือกจากฐานข้อมูลด้วย
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+CLAUDE_MODEL = _str("ANSWER_MODEL", "claude-opus-5-5")
+# โมเดล "คิด" ก่อนตอบ ยิ่งสูงยิ่งช้าและแพง — งานสรุปจากเอกสารที่ค้นมาแล้วใช้ low ก็พอ
+# low | medium | high | xhigh | max
+CLAUDE_EFFORT = _str("ANSWER_EFFORT", "low")
+
+# ---- Gemini (ไม่บังคับ — ใช้ทำ embedding เท่านั้น) ----
+# Claude ไม่มี API สำหรับ embedding ถ้าไม่ใส่คีย์นี้ ระบบจะค้นด้วย n-gram ในเครื่องแทน
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_CHAT_MODEL = _str("GEMINI_CHAT_MODEL", "gemini-3.6-flash")
 GEMINI_EMBED_MODEL = _str("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 GEMINI_EMBED_DIM = _int("GEMINI_EMBED_DIM", 768)
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-
-# โมเดล gemini-3.x "คิด" ก่อนตอบ ซึ่งกินเวลาส่วนใหญ่ (วัดได้ ~1,300 tokens = ~11 วินาที)
-# จำกัดไว้ให้เร็วขึ้นโดยคำตอบยังครบ ตั้ง -1 เพื่อไม่ส่งค่านี้ (ปล่อยให้โมเดลตัดสินใจเอง)
-GEMINI_THINKING_BUDGET = _int("GEMINI_THINKING_BUDGET", 512)
 
 # ---- งบเวลาต่อคำถาม ----
 # serverless มีเพดานเวลา ถ้าเลยแล้วจะถูกตัดทิ้งกลางทาง ผู้ใช้ไม่ได้อะไรเลย (504)
@@ -69,7 +73,7 @@ GEMINI_THINKING_BUDGET = _int("GEMINI_THINKING_BUDGET", 512)
 REQUEST_BUDGET_SECONDS = _int("REQUEST_BUDGET_SECONDS", 45)
 
 # ---- จำกัดจำนวนคำถามของผู้ใช้ที่ไม่ได้ล็อกอิน ----
-# หน้าถาม-ตอบเปิดให้ทุกคนที่มีลิงก์ ทุกคำถามใช้โควตา Gemini ของเจ้าของระบบ
+# หน้าถาม-ตอบเปิดให้ทุกคนที่มีลิงก์ ทุกคำถามเสียค่า Claude API ของเจ้าของระบบ
 # ตั้ง 0 เพื่อปิดการจำกัด (ไม่แนะนำถ้าลิงก์กระจายออกไปแล้ว)
 ASK_RATE_LIMIT = _int("ASK_RATE_LIMIT", 30)          # จำนวนคำถามต่อ IP
 ASK_RATE_WINDOW = _int("ASK_RATE_WINDOW", 3600)      # ต่อช่วงเวลา (วินาที)
@@ -115,20 +119,31 @@ APP_SUBTITLE = _str("APP_SUBTITLE", "ผู้ช่วยตอบคำถา�
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xls", ".csv", ".txt", ".md"}
 
 
-def gemini_api_key() -> str:
-    """คีย์ Gemini — env ชนะเสมอ ถ้าไม่ได้ตั้งค่อยดูค่าที่บันทึกไว้ในฐานข้อมูล
+def anthropic_api_key() -> str:
+    """คีย์ Claude — env ชนะเสมอ ถ้าไม่ได้ตั้งค่อยดูค่าที่บันทึกไว้ในฐานข้อมูล
 
     มีทางที่สองเพราะการตั้ง env บน Vercel ต้อง redeploy และแก้ทีหลังไม่สะดวก
     ส่วนค่าในฐานข้อมูลตั้งได้จากหน้า /admin/settings แล้วมีผลทันที
     """
+    if ANTHROPIC_API_KEY:
+        return ANTHROPIC_API_KEY
+
+    # import ที่นี่เพื่อไม่ให้ config ต้องพึ่งฐานข้อมูลตอน import
+    from . import settings_repo
+
+    return settings_repo.get(settings_repo.KEY_ANTHROPIC_API_KEY)
+
+
+def gemini_api_key() -> str:
+    """คีย์ Gemini สำหรับ embedding (ไม่บังคับ)"""
     if GEMINI_API_KEY:
         return GEMINI_API_KEY
 
-    # import ที่นี่เพื่อไม่ให้ config ต้องพึ่งฐานข้อมูลตอน import
     from . import settings_repo
 
     return settings_repo.get(settings_repo.KEY_GEMINI_API_KEY)
 
 
 def has_api_key() -> bool:
-    return bool(gemini_api_key())
+    """พร้อมสรุปคำตอบไหม (มีคีย์ Claude)"""
+    return bool(anthropic_api_key())

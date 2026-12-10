@@ -43,7 +43,7 @@
       </div>
       {% else %}
       <div class="pill pill--warn" id="api-pill">
-        <span class="dot"></span> ยังไม่ได้ตั้ง GEMINI_API_KEY
+        <span class="dot"></span> ยังไม่ได้ตั้ง ANTHROPIC_API_KEY
       </div>
       {% endif %}
     </nav>
@@ -148,7 +148,7 @@
         </svg>
       </button>
       <div class="topbar__title">
-        <h2>ถามได้ทุกเรื่องเกี่ยวกับงาน TA</h2>
+        <h2>ถามได้ทุกเรื่องเกี่ยวกับหลักสูตรและงาน TA</h2>
         {% if show_sources %}
         <p>คำตอบอ้างอิงจากเอกสารจริงในระบบ พร้อมบอกที่มาให้ตรวจสอบได้</p>
         {% else %}
@@ -165,21 +165,21 @@
         <p>ผู้ช่วยประจำทีม TA ที่จะคอยตอบทุกคำถามให้แบบปังๆ ลองเลือกคำถามด้านล่าง หรือพิมพ์สิ่งที่อยากรู้เข้ามาได้เลย</p>
 
         <div class="suggest-grid">
-          <button class="suggest" data-q="เกณฑ์การได้รับ Certificate มีอะไรบ้าง">
-            <span class="suggest__icon">🏅</span>
-            <span class="suggest__text"><strong>เกณฑ์การได้รับวุฒิบัตร</strong><small>เวลาอบรม Workshop และดุลพินิจวิทยากร</small></span>
+          <button class="suggest" data-q="มีหลักสูตร Power BI อะไรบ้าง ราคาเท่าไหร่">
+            <span class="suggest__icon">📊</span>
+            <span class="suggest__text"><strong>หลักสูตร Power BI</strong><small>มีอะไรบ้าง และราคาแต่ละหลักสูตร</small></span>
           </button>
-          <button class="suggest" data-q="อบรม 3 วัน ต้องเข้าเรียนขั้นต่ำกี่ชั่วโมง ขาดได้ไม่เกินเท่าไร">
-            <span class="suggest__icon">⏱️</span>
-            <span class="suggest__text"><strong>คำนวณเวลาอบรม 80%</strong><small>ต้องเข้าขั้นต่ำเท่าไร ขาดได้เท่าไร</small></span>
+          <button class="suggest" data-q="ไม่มีพื้นฐานเขียนโปรแกรม อยากใช้ AI ช่วยทำงาน ควรเรียนหลักสูตรไหน">
+            <span class="suggest__icon">🤖</span>
+            <span class="suggest__text"><strong>แนะนำหลักสูตร AI</strong><small>สำหรับคนทำงานที่ไม่เขียนโปรแกรม</small></span>
           </button>
-          <button class="suggest" data-q="แบบประเมิน Evaluation ต้องให้ผู้เข้าอบรมทำเมื่อไหร่ และใช้ลิงก์ไหน">
-            <span class="suggest__icon">📝</span>
-            <span class="suggest__text"><strong>แบบประเมิน (Evaluation)</strong><small>ทำตอนไหน ใช้ลิงก์ของ Classroom / Teams / Inhouse</small></span>
+          <button class="suggest" data-q="หลักสูตร Python Programming เรียนเรื่องอะไรบ้าง">
+            <span class="suggest__icon">🐍</span>
+            <span class="suggest__text"><strong>เนื้อหา Python Programming</strong><small>หัวข้อการฝึกอบรมทั้งหมด</small></span>
           </button>
-          <button class="suggest" data-q="สิทธิ์เรียนซ้ำมีเงื่อนไขอะไร และใช้สิทธิ์อย่างไร">
-            <span class="suggest__icon">🔁</span>
-            <span class="suggest__text"><strong>สิทธิ์เรียนซ้ำ</strong><small>เงื่อนไข ระยะเวลา และวิธีขอใช้สิทธิ์</small></span>
+          <button class="suggest" data-q="เรียน Microsoft Excel Advanced ต้องมีพื้นฐานอะไรมาก่อน">
+            <span class="suggest__icon">📗</span>
+            <span class="suggest__text"><strong>พื้นฐานก่อนเรียน Excel Advanced</strong><small>ต้องรู้อะไรและเตรียมอะไรมาบ้าง</small></span>
           </button>
         </div>
       </div>
@@ -189,7 +189,7 @@
     <footer class="composer">
       <form class="composer__form" id="chat-form">
         <textarea id="input" rows="1" maxlength="2000"
-                  placeholder="พิมพ์คำถาม เช่น “อบรม 2 วัน ขาดได้กี่ชั่วโมง”  (Enter = ส่ง, Shift+Enter = ขึ้นบรรทัดใหม่)"></textarea>
+                  placeholder="พิมพ์คำถาม เช่น “หลักสูตร n8n ราคาเท่าไหร่”  (Enter = ส่ง, Shift+Enter = ขึ้นบรรทัดใหม่)"></textarea>
         <button type="submit" class="send-btn" id="btn-send" aria-label="ส่งคำถาม">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/>

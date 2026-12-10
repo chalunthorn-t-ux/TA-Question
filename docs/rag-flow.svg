@@ -45,7 +45,7 @@
 
   <rect x="640" y="104" width="122" height="66" class="box"/>
   <text x="701" y="130" class="tb" text-anchor="middle">สร้างเวกเตอร์</text>
-  <text x="701" y="148" class="ts" text-anchor="middle">Gemini Embedding</text>
+  <text x="701" y="148" class="ts" text-anchor="middle">เวกเตอร์ n-gram</text>
   <text x="701" y="163" class="ts" text-anchor="middle">768 มิติ</text>
 
   <rect x="640" y="200" width="122" height="66" class="box"/>
@@ -83,7 +83,7 @@
   <text x="616" y="418" class="ts" text-anchor="middle">คำถาม + เนื้อหาที่ค้นได้</text>
 
   <rect x="712" y="360" width="146" height="86" class="box"/>
-  <text x="785" y="384" class="tb" text-anchor="middle">Gemini สรุปคำตอบ</text>
+  <text x="785" y="384" class="tb" text-anchor="middle">Claude สรุปคำตอบ</text>
   <text x="785" y="404" class="ts" text-anchor="middle">ตอบจากเนื้อหาที่ให้</text>
   <text x="785" y="420" class="ts" text-anchor="middle">เท่านั้น ห้ามเดาเอง</text>
   <text x="785" y="437" class="ts" text-anchor="middle">ไม่มีข้อมูล = บอกไม่รู้</text>

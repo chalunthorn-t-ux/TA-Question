@@ -142,7 +142,7 @@ def cmd_delete(args: argparse.Namespace) -> int:
 def cmd_init_db(_: argparse.Namespace) -> int:
     if not db.enabled():
         print("✗ ยังไม่ได้ตั้ง DATABASE_URL ใน .env")
-        print("  ผูก Postgres ที่ Vercel -> Storage -> Neon แล้วก็อป connection string มาใส่")
+        print("  Supabase -> Connect -> Transaction pooler แล้วก็อป connection string มาใส่")
         return 1
 
     try:
@@ -150,7 +150,8 @@ def cmd_init_db(_: argparse.Namespace) -> int:
     except Exception as exc:      # noqa: BLE001
         print(f"✗ สร้างตารางไม่สำเร็จ: {exc}")
         return 1
-    print("✓ ตาราง users และ unanswered พร้อมใช้งานแล้ว")
+    print(f"✓ ตารางใน {db.provider()} พร้อมใช้งานแล้ว (เปิด Row Level Security ทุกตาราง)")
+    print("  สร้างผู้ดูแลคนแรก: python scripts/users.py add <ชื่อ> --admin")
     return 0
 
 

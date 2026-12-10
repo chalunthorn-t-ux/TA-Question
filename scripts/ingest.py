@@ -39,7 +39,8 @@ def main() -> int:
         return 1
 
     print(f"📂 โฟลเดอร์ต้นทาง : {args.data_dir}")
-    print(f"🔑 Gemini API key : {'พบ' if config.has_api_key() else 'ไม่พบ (จะใช้ embedding สำรอง)'}")
+    print(f"🔑 Claude API key : {'พบ' if config.has_api_key() else 'ไม่พบ (จะข้ามการอ่านรูปในเอกสาร)'}")
+    print(f"🔎 embedding      : {config.GEMINI_EMBED_MODEL if config.gemini_api_key() else 'n-gram ในเครื่อง'}")
     print(f"✂️  chunk size     : {config.CHUNK_SIZE} (overlap {config.CHUNK_OVERLAP})")
     if config.REDACT_NAMES:
         print(f"🔒 ลบชื่อบุคคล    : เปิด (คงชื่อ: {config.REDACT_KEEP_NAMES})")

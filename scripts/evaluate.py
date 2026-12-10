@@ -210,7 +210,7 @@ def main() -> int:
     parser.add_argument("--top-k", type=int, default=config.TOP_K)
     parser.add_argument(
         "--answers", action="store_true",
-        help="เรียก Gemini สร้างคำตอบจริงด้วย เพื่อเอาไปให้คนตรวจ (ช้าและใช้โควตา)",
+        help="เรียก Claude สร้างคำตอบจริงด้วย เพื่อเอาไปให้คนตรวจ (ช้าและใช้โควตา)",
     )
     args = parser.parse_args()
 
